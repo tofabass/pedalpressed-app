@@ -1,0 +1,88 @@
+:root {
+  color-scheme: dark;
+  --bg: #0b0d11;
+  --ink: #eef1f5;
+  --ink-dim: #a0a9b9;
+  --glass: rgb(18 22 30 / 78%);
+  --glass-edge: rgb(255 255 255 / 10%);
+  --live: #3de3b0;
+  --radius: 18px;
+  --ease: cubic-bezier(.22,1,.36,1);
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body {
+  margin: 0;
+  height: 100dvh;
+  padding: clamp(8px, 2vw, 24px);
+  overflow: hidden;
+  display: grid;
+  grid-template-rows: auto minmax(0,1fr) auto;
+  background: radial-gradient(100% 95% at 50% 0%, #19212d, var(--bg) 70%, #07090c);
+  color: var(--ink);
+  font: 14px/1.35 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+.glass {
+  background: var(--glass);
+  backdrop-filter: blur(22px) saturate(130%);
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--radius);
+  box-shadow: inset 0 1px #ffffff12, 0 14px 38px #0006;
+}
+.top-bar, .brand, .metrics, footer, #selection-bar, .actions, .view-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.top-bar { padding: 14px 22px; justify-content: space-between }
+.brand { font-size: 19px; font-weight: 650; letter-spacing: -.5px }
+small { display: block; margin-top: 3px; font: 12px system-ui; color: var(--ink-dim); letter-spacing: normal }
+.metrics { gap: 0; text-align: center; text-transform: uppercase; color: var(--ink-dim); font-size: 10px; letter-spacing: 1.3px }
+.metrics > div { padding-inline: clamp(14px, 3vw, 54px); border-left: 1px solid var(--glass-edge) }
+strong { display: block; font-size: clamp(18px, 2vw, 28px); letter-spacing: -.6px; color: var(--ink) }
+.live, #sel-tag, button[aria-pressed=true] { color: var(--live) }
+#stage-wrap { position: relative; min-width: 0; overflow: hidden }
+#scene-canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab }
+#scene-canvas:active { cursor: grabbing }
+footer { position: relative; justify-content: center; min-height: 68px }
+#selection-bar { padding: 11px 14px; border-color: color-mix(in srgb,var(--live) 42%,transparent) }
+#sel-thumb { width: 42px; height: 42px; background: #0004; border-radius: 10px }
+.info { max-width: min(280px,65vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#sel-tag { font-size: 11px; margin-left: 4px; background: #3de3b018; padding: 3px 7px; border-radius: 10px }
+.view-controls { position: absolute; right: 0; padding: 7px }
+output { width: 46px; text-align: center }
+.actions, .view-controls { gap: 5px }
+button {
+  color: inherit;
+  background: #ffffff09;
+  border: 1px solid var(--glass-edge);
+  border-radius: 10px;
+  padding: 8px 11px;
+  cursor: pointer;
+  font: 600 13px system-ui;
+}
+button:hover:enabled { background: #ffffff18 }
+button:focus-visible { outline: 2px solid var(--live) }
+button:disabled { cursor: default; opacity: .4 }
+.flyin { position: fixed; inset: 12px; background: #0f131af5; overflow: auto }
+#toast { position: fixed; justify-self: center; top: 18%; padding: 12px 20px; pointer-events: none }
+@media (prefers-reduced-motion: no-preference) {
+  .glass { animation: enter .36s var(--ease) }
+  @keyframes enter { from { opacity: 0; transform: translateY(10px) } }
+}
+@media (max-width: 1020px) {
+  footer { justify-content: space-between }
+  .view-controls { position: static; margin-left: auto }
+}
+@media (max-width: 780px) {
+  .brand { display: none }
+  .top-bar { padding: 10px 0 }
+  .metrics { width: 100%; justify-content: space-evenly; font-size: 9px; letter-spacing: .5px }
+  .metrics > div { padding-inline: 6px; border: none }
+  footer { justify-content: center; min-height: 110px }
+  #selection-bar { flex-wrap: wrap; justify-content: center; max-width: 360px; padding: 8px }
+  .view-controls { position: fixed; bottom: 132px; right: 10px }
+  #stage-wrap { margin-bottom: 60px }
+}

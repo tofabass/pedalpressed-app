@@ -1,0 +1,148 @@
+/* Phone & compact viewport adaptation (<=860px) */
+
+@media (max-width: 860px) {
+  body {
+    padding: 8px;
+  }
+
+  .top-bar {
+    padding: 8px 10px;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .brand {
+    display: none;
+  }
+
+  .metrics {
+    width: 100%;
+    justify-content: space-evenly;
+    font-size: 9.5px;
+    letter-spacing: 0.6px;
+  }
+
+  .metrics > div {
+    padding-inline: 6px;
+    border-left: none;
+  }
+
+  .metrics strong {
+    font-size: 16px;
+  }
+
+  footer {
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-height: 0;
+    padding-top: 6px;
+  }
+
+  #selection-bar {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    max-width: calc(100vw - 16px);
+    width: 100%;
+    padding: 8px 10px;
+    gap: 8px;
+  }
+
+  #selection-bar .info {
+    flex: 1 1 140px;
+    max-width: none;
+    min-width: 0;
+  }
+
+  #selection-bar .actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .view-controls {
+    position: static;
+    margin-left: 0;
+    padding: 5px 8px;
+  }
+
+  /* Bottom-docked context panel */
+  .context-panel {
+    left: 10px;
+    right: 10px;
+    top: auto;
+    bottom: 10px;
+    width: auto;
+    max-width: none;
+    max-height: 46dvh;
+  }
+
+  .rot-dial {
+    width: 148px;
+    height: 148px;
+  }
+
+  .rot-needle {
+    height: 64px;
+    transform-origin: 50% 64px;
+  }
+
+  /* Compact radial wheel */
+  .tool-wheel-anchor {
+    right: 12px;
+    bottom: 12px;
+  }
+
+  .tool-wheel {
+    width: 196px;
+    height: 196px;
+  }
+
+  .wheel-item {
+    width: 50px;
+    height: 50px;
+    margin-left: -25px;
+    margin-top: -25px;
+    transform:
+      rotate(var(--angle))
+      translate(64px)
+      rotate(calc(var(--angle) * -1));
+  }
+
+  .wheel-hub {
+    width: 68px;
+    height: 68px;
+  }
+
+  /* Stacked fly-in views (Capture, Tray, Build Guide) */
+  .flyin {
+    inset: 8px;
+  }
+
+  .capture-layout,
+  .guide-layout {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(200px, 42dvh) 1fr;
+  }
+
+  .flyin-header,
+  .capture-header {
+    padding: 10px 12px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .flyin-title,
+  .capture-title {
+    font-size: 15px;
+  }
+
+  .flyin-metrics,
+  .capture-metrics {
+    gap: 12px;
+  }
+
+  .tray-grid {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 10px;
+  }
+}

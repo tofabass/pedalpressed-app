@@ -1,0 +1,60 @@
+<!doctype html>
+<html data-storage="browser" lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>PedalPressed — Botanical Studio</title>
+  <link rel="stylesheet" href="css/main.css">
+  <link rel="stylesheet" href="css/wheel.css">
+  <link rel="stylesheet" href="css/capture.css">
+  <link rel="stylesheet" href="css/library-guide.css">
+  <link rel="stylesheet" href="css/responsive.css">
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <header class="glass top-bar">
+    <div class="brand">
+      <svg width="38" height="38" viewBox="0 0 40 40" fill="none" stroke="currentColor" aria-hidden="true">
+        <path d="M20 36C20 24 4 28 4 6Q20 8 20 26Q20 8 36 6C36 28 20 24 20 36ZM10 13L20 26L30 13"/>
+      </svg>
+      <div>PedalPressed<small>True-Scale Botanical Studio</small></div>
+    </div>
+    <div class="metrics">
+      <div><strong id="metric-petals"></strong>Petals</div>
+      <div><strong id="metric-species"></strong>Species</div>
+      <div><strong id="metric-sheet"></strong>Sheet mm</div>
+      <div><strong class="live">1:1</strong>Scale lock</div>
+    </div>
+  </header>
+  <main id="stage-wrap">
+    <canvas id="scene-canvas" aria-label="Pressed flower arrangement. Drag petals to move or drag empty space to pan."></canvas>
+    <div id="wheel"></div>
+    <div id="context-panel"></div>
+  </main>
+  <footer>
+    <section class="glass" id="selection-bar" aria-label="Selected petal" hidden>
+      <canvas id="sel-thumb" width="84" height="84"></canvas>
+      <div class="info">
+        <b id="sel-name"></b> <span id="sel-tag"></span>
+        <small id="sel-coords"></small>
+      </div>
+      <div class="actions">
+        <button id="sel-flip">Flip</button>
+        <button id="sel-up" title="Bring forward">Up</button>
+        <button id="sel-down" title="Send backward">Down</button>
+        <button id="sel-remove">Remove</button>
+      </div>
+    </section>
+    <div class="glass view-controls" role="group" aria-label="View zoom">
+      <button id="zoom-out" aria-label="Zoom out">−</button>
+      <output id="zoom-readout">100%</output>
+      <button id="zoom-in" aria-label="Zoom in">+</button>
+      <button id="zoom-fit">Fit</button>
+    </div>
+  </footer>
+  <section class="flyin glass" id="capture" hidden></section>
+  <section class="flyin glass" id="tray" hidden></section>
+  <section class="flyin glass" id="guide" hidden></section>
+  <div id="toast" class="glass" role="status" hidden></div>
+</body>
+</html>
