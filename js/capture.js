@@ -1,4 +1,5 @@
 import { createPetalCanvas } from "./botanicals.js";
+import { DEFAULT_TOLERANCE, removeBackgroundPixels } from "./cutout.js";
 import { roundMm } from "./schema.js";
 
 const MAX_PHOTO_SIDE = 960;
@@ -6,7 +7,6 @@ const MIN_RULER_MM = 5;
 const MAX_RULER_MM = 300;
 const MIN_COMMIT_MM = 8;
 const MAX_COMMIT_MM = 180;
-const DEFAULT_TOLERANCE = 36;
 const DEFAULT_RULER_MM = 50;
 
 const DEMO_SPECS = Object.freeze({
@@ -73,155 +73,6 @@ export function computeMeasuredMm(pxWidth, pxHeight, pxPerMm) {
   };
 }
 
-export function removeBackgroundPixels(rgba, width, height, options = {}) {
-  if (!rgba || rgba.length < width * height * 4) {
-    throw new Error("RGBA buffer is too small for the given dimensions");
-  }
-  if (!Number.isInteger(width) || width <= 0 || !Number.isInteger(height) || height <= 0) {
-    throw new Error("Width and height must be positive integers");
-  }
-
-  const tolerance = Number.isFinite(options.tolerance) ? options.tolerance : DEFAULT_TOLERANCE;
-  const pad = Number.isInteger(options.pad) && options.pad >= 0 ? options.pad : 4;
-  const p1 = options.p1 || null;
-  const p2 = options.p2 || null;
-
-  const data = new Uint8ClampedArray(rgba);
-  const totalPixels = width * height;
-
-  // Sample border strips to estimate the paper/backdrop color.
-  const margin = Math.min(4, Math.floor(Math.min(width, height) / 8));
-  const step = Math.max(1, Math.min(8, Math.floor(Math.min(width, height) / 4)));
-  let sr = 0;
-  let sg = 0;
-  let sb = 0;
-  let count = 0;
-  const samplePx = (x, y) => {
-    const idx = (y * width + x) * 4;
-    sr += data[idx];
-    sg += data[idx + 1];
-    sb += data[idx + 2];
-    count++;
-  };
-
-  for (let x = 0; x < width; x += step) samplePx(x, margin);
-  const sideMaxY = Math.max(1, Math.floor(height * 0.7));
-  for (let y = 0; y < sideMaxY; y += step) {
-    samplePx(margin, y);
-    samplePx(width - 1 - margin, y);
-  }
-  const bgR = sr / count;
-  const bgG = sg / count;
-  const bgB = sb / count;
-
-  // Exclude a horizontal ruler positioned in the lower portion of the frame.
-  let rulerCutY = height;
-  if (p1 && p2) {
-    const minPinY = Math.min(p1.y, p2.y);
-    const horizontalBottomRuler = minPinY > 0.62 && Math.abs(p1.y - p2.y) < 0.14;
-    if (horizontalBottomRuler) {
-      rulerCutY = Math.max(Math.floor(height * 0.62), Math.floor(minPinY * height - 18));
-    }
-  }
-
-  const tolSq = tolerance * tolerance * 2.8;
-  const softSq = (tolerance + 16) * (tolerance + 16) * 2.8;
-
-  const visited = new Uint8Array(totalPixels);
-  const isBg = new Uint8Array(totalPixels);
-  const queue = new Int32Array(totalPixels);
-  let head = 0;
-  let tail = 0;
-
-  const pushSeed = (x, y) => {
-    const p = y * width + x;
-    if (visited[p]) return;
-    visited[p] = 1;
-    queue[tail++] = p;
-  };
-
-  const bottomSeedY = Math.max(0, Math.min(height - 1, rulerCutY - 1));
-  for (let x = 0; x < width; x++) {
-    pushSeed(x, 0);
-    pushSeed(x, bottomSeedY);
-  }
-  for (let y = 0; y < rulerCutY; y++) {
-    pushSeed(0, y);
-    pushSeed(width - 1, y);
-  }
-
-  while (head < tail) {
-    const p = queue[head++];
-    const idx = p * 4;
-    const dr = data[idx] - bgR;
-    const dg = data[idx + 1] - bgG;
-    const db = data[idx + 2] - bgB;
-    if (dr * dr + dg * dg + db * db <= tolSq) {
-      isBg[p] = 1;
-      const x = p % width;
-      const y = (p - x) / width;
-      if (x > 0 && !visited[p - 1]) { visited[p - 1] = 1; queue[tail++] = p - 1; }
-      if (x < width - 1 && !visited[p + 1]) { visited[p + 1] = 1; queue[tail++] = p + 1; }
-      if (y > 0 && !visited[p - width]) { visited[p - width] = 1; queue[tail++] = p - width; }
-      if (y < rulerCutY - 1 && !visited[p + width]) { visited[p + width] = 1; queue[tail++] = p + width; }
-    }
-  }
-
-  let minX = width;
-  let minY = height;
-  let maxX = 0;
-  let maxY = 0;
-  const featherDenom = Math.max(1, softSq - tolSq * 0.6);
-
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const p = y * width + x;
-      const idx = p * 4;
-      if (y >= rulerCutY || isBg[p]) {
-        data[idx + 3] = 0;
-      } else {
-        const nearBg =
-          (x > 0 && isBg[p - 1]) ||
-          (x < width - 1 && isBg[p + 1]) ||
-          (y > 0 && isBg[p - width]) ||
-          (y < height - 1 && isBg[p + width]);
-        if (nearBg) {
-          const dr = data[idx] - bgR;
-          const dg = data[idx + 1] - bgG;
-          const db = data[idx + 2] - bgB;
-          const d2 = dr * dr + dg * dg + db * db;
-          if (d2 < softSq) {
-            const ratio = Math.min(1, Math.max(0.2, (d2 - tolSq * 0.6) / featherDenom));
-            data[idx + 3] = Math.round(255 * ratio);
-          }
-        }
-        if (data[idx + 3] > 28) {
-          if (x < minX) minX = x;
-          if (y < minY) minY = y;
-          if (x > maxX) maxX = x;
-          if (y > maxY) maxY = y;
-        }
-      }
-    }
-  }
-
-  if (maxX <= minX + 4 || maxY <= minY + 4) {
-    return { data, bounds: null, empty: true, rulerCutY };
-  }
-
-  const cx = Math.max(0, minX - pad);
-  const cy = Math.max(0, minY - pad);
-  const cw = Math.min(width - cx, maxX - minX + 1 + pad * 2);
-  const ch = Math.min(height - cy, maxY - minY + 1 + pad * 2);
-
-  return {
-    data,
-    bounds: { x: cx, y: cy, width: cw, height: ch },
-    empty: false,
-    rulerCutY
-  };
-}
-
 function buildCaptureMarkup() {
   const presetsHtml = SPECIES_PRESETS
     .map((sp) => `<button type="button" class="cap-chip" data-species="${sp}">${sp}</button>`)
@@ -283,15 +134,26 @@ function buildCaptureMarkup() {
         </div>
 
         <div class="cap-section">
-          <div class="cap-label">3. Smart Background Removal</div>
+          <div class="cap-label">3. Background Removal</div>
+          <div class="cap-row cap-bg-row">
+            <span class="cap-swatch" id="bg-swatch" title="Background color being removed"></span>
+            <button type="button" class="cap-chip is-active" data-bg="auto">Auto</button>
+            <button type="button" class="cap-chip" data-bg="white">White</button>
+            <button type="button" class="cap-chip" data-bg="black">Black</button>
+            <button type="button" class="cap-chip" id="btn-pick-bg">Pick Color</button>
+          </div>
           <div class="cap-row">
             <button type="button" class="cap-pill cap-btn-accent" id="btn-smart-cutout">1-Click Smart Remove BG</button>
             <button type="button" class="cap-pill" id="btn-reset-cutout">Reset</button>
           </div>
           <label class="cap-slider-row">
-            <span>Edge Sensitivity</span>
+            <span>Removal Strength</span>
             <span id="tol-val">${DEFAULT_TOLERANCE}</span>
-            <input type="range" id="bg-tolerance" min="12" max="90" value="${DEFAULT_TOLERANCE}">
+            <input type="range" id="bg-tolerance" min="6" max="90" value="${DEFAULT_TOLERANCE}">
+          </label>
+          <label class="cap-check-row">
+            <input type="checkbox" id="bg-gaps" checked>
+            <span>Clear gaps between petals and stems</span>
           </label>
         </div>
 
@@ -392,12 +254,18 @@ export function initCapture(studio) {
   const tolInput = q("#bg-tolerance");
   const tolValEl = q("#tol-val");
   const speciesInput = q("#cap-species-input");
+  const swatchEl = q("#bg-swatch");
+  const pickBtn = q("#btn-pick-bg");
 
   const capture = {
     sourceCanvas: null,
     cutoutCanvas: null,
     hasCutout: false,
     tolerance: DEFAULT_TOLERANCE,
+    background: "auto",
+    clearGaps: true,
+    pickingBg: false,
+    rulerPlaced: true,
     rulerMm: DEFAULT_RULER_MM,
     p1: { x: 0.14, y: 0.80 },
     p2: { x: 0.62, y: 0.80 },
@@ -484,7 +352,7 @@ export function initCapture(studio) {
         dy + dh + 38
       );
       hintEl.textContent =
-        "Clean cutout ready. Adjust sensitivity if needed, tag the flower species, and add at 1:1 scale.";
+        "Cutout ready. Lower the strength if petals go missing, raise it if background is left behind.";
       return;
     }
 
@@ -533,8 +401,9 @@ export function initCapture(studio) {
     }
     capCtx.restore();
 
-    hintEl.textContent =
-      "Drag the two green ruler brackets onto two marks on the ruler, then click 1-Click Smart Remove BG.";
+    hintEl.textContent = capture.pickingBg
+      ? "Tap the background in the photo to choose the color to remove."
+      : "Drag the two green ruler brackets onto two marks on the ruler, then click 1-Click Smart Remove BG.";
   }
 
   function syncSpeciesChips(value) {
@@ -544,12 +413,72 @@ export function initCapture(studio) {
     }
   }
 
+  function setBackground(background) {
+    capture.background = background;
+    swatchEl.style.background = Array.isArray(background) ? `rgb(${background.join(",")})` : "";
+    for (const btn of qAll("[data-bg]")) btn.classList.toggle("is-active", btn.dataset.bg === background);
+    pickBtn.classList.toggle("is-active", Array.isArray(background));
+  }
+
+  // A picked color belongs to one photo; White and Black still make sense for the next.
+  function resetForNewPhoto() {
+    capture.cutoutCanvas = null;
+    capture.hasCutout = false;
+    capture.pickingBg = false;
+    setBackground(Array.isArray(capture.background) ? "auto" : capture.background);
+  }
+
+  function applyPickedColor(color) {
+    setBackground(color);
+    if (runSmartBackgroundRemoval()) studio.toast("Background removed");
+  }
+
+  async function pickBackground() {
+    const hadCutout = capture.hasCutout;
+    const photo = capture.sourceCanvas;
+    capture.hasCutout = false;
+    capture.pickingBg = !window.EyeDropper;
+    recalcCalibration();
+    drawStage();
+    if (capture.pickingBg) return;
+    try {
+      const { sRGBHex } = await new window.EyeDropper().open(options);
+      const rgb = sRGBHex.startsWith("#")
+        ? [1, 3, 5].map((i) => parseInt(sRGBHex.slice(i, i + 2), 16))
+        : sRGBHex.match(/\d+/g).slice(0, 3).map(Number);
+      applyPickedColor(rgb);
+    } catch {
+      // Escape cancels the picker: put back whatever was on screen.
+      if (capture.sourceCanvas !== photo) return;
+      capture.hasCutout = hadCutout;
+      recalcCalibration();
+      drawStage();
+    }
+  }
+
+  // Browsers without the screen picker: average a small patch of the photo under the tap.
+  function pickFromPhoto(sx, sy) {
+    const src = capture.sourceCanvas;
+    const x = Math.floor(((sx - drawRect.x) / drawRect.w) * src.width);
+    const y = Math.floor(((sy - drawRect.y) / drawRect.h) * src.height);
+    if (x < 0 || y < 0 || x >= src.width || y >= src.height) return;
+    const left = Math.max(0, Math.min(src.width - 5, x - 2));
+    const top = Math.max(0, Math.min(src.height - 5, y - 2));
+    const patch = src.getContext("2d").getImageData(left, top, 5, 5).data;
+    const sum = [0, 0, 0];
+    for (let i = 0; i < patch.length; i += 4) {
+      for (let c = 0; c < 3; c++) sum[c] += patch[i + c];
+    }
+    capture.pickingBg = false;
+    applyPickedColor(sum.map((v) => Math.round(v / 25)));
+  }
+
   function loadDemo(demoKey) {
     const demo = renderDemoScene(demoKey);
     capture.demoKey = demoKey;
     capture.sourceCanvas = demo.canvas;
-    capture.cutoutCanvas = null;
-    capture.hasCutout = false;
+    capture.rulerPlaced = true;
+    resetForNewPhoto();
     capture.rulerMm = DEFAULT_RULER_MM;
     capture.p1 = demo.p1;
     capture.p2 = demo.p2;
@@ -583,12 +512,21 @@ export function initCapture(studio) {
 
     const result = removeBackgroundPixels(imgData.data, w, h, {
       tolerance: capture.tolerance,
-      p1: capture.p1,
-      p2: capture.p2
+      background: capture.background,
+      clearGaps: capture.clearGaps,
+      // Untouched brackets say nothing about where the ruler is, so do not trim there.
+      p1: capture.rulerPlaced ? capture.p1 : null,
+      p2: capture.rulerPlaced ? capture.p2 : null
     });
+    capture.pickingBg = false;
+    swatchEl.style.background = `rgb(${result.bgColor.join(",")})`;
 
     if (result.empty || !result.bounds) {
-      studio.toast("Lower Edge Sensitivity to keep the flower");
+      studio.toast("Lower Removal Strength to keep the flower");
+      capture.hasCutout = false;
+      capture.cutoutCanvas = null;
+      recalcCalibration();
+      drawStage();
       return false;
     }
 
@@ -638,8 +576,8 @@ export function initCapture(studio) {
         off.height = Math.max(1, Math.round(img.height * scale));
         off.getContext("2d").drawImage(img, 0, 0, off.width, off.height);
         capture.sourceCanvas = off;
-        capture.cutoutCanvas = null;
-        capture.hasCutout = false;
+        capture.rulerPlaced = false;
+        resetForNewPhoto();
         capture.p1 = { x: 0.22, y: 0.80 };
         capture.p2 = { x: 0.72, y: 0.80 };
         for (const btn of qAll("#demo-photo-strip .cap-chip")) btn.classList.remove("is-active");
@@ -683,6 +621,20 @@ export function initCapture(studio) {
     }
   }, options);
 
+  for (const btn of qAll("[data-bg]")) {
+    btn.addEventListener("click", () => {
+      setBackground(btn.dataset.bg);
+      runSmartBackgroundRemoval();
+    }, options);
+  }
+
+  pickBtn.addEventListener("click", pickBackground, options);
+
+  q("#bg-gaps").addEventListener("change", (e) => {
+    capture.clearGaps = e.target.checked;
+    if (capture.hasCutout) runSmartBackgroundRemoval();
+  }, options);
+
   q("#btn-smart-cutout").addEventListener("click", () => {
     if (runSmartBackgroundRemoval()) {
       studio.toast("Background removed at true mm scale");
@@ -692,6 +644,7 @@ export function initCapture(studio) {
   q("#btn-reset-cutout").addEventListener("click", () => {
     capture.hasCutout = false;
     capture.cutoutCanvas = null;
+    capture.pickingBg = false;
     recalcCalibration();
     drawStage();
   }, options);
@@ -712,6 +665,10 @@ export function initCapture(studio) {
     const rect = capCanvas.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
+    if (capture.pickingBg) {
+      pickFromPhoto(sx, sy);
+      return;
+    }
     const x1 = drawRect.x + capture.p1.x * drawRect.w;
     const y1 = drawRect.y + capture.p1.y * drawRect.h;
     const x2 = drawRect.x + capture.p2.x * drawRect.w;
@@ -732,6 +689,7 @@ export function initCapture(studio) {
     const nx = Math.max(0.02, Math.min(0.98, (sx - drawRect.x) / drawRect.w));
     const ny = Math.max(0.02, Math.min(0.98, (sy - drawRect.y) / drawRect.h));
     capture[capture.draggingPin] = { x: nx, y: ny };
+    capture.rulerPlaced = true;
     recalcCalibration();
     drawStage();
   }, options);

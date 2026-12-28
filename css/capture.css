@@ -251,6 +251,30 @@
   width: 100%;
 }
 
+.cap-bg-row {
+  gap: 6px;
+}
+
+.cap-swatch {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.32);
+}
+
+.cap-check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-dim);
+}
+
+.cap-check-row input {
+  accent-color: var(--live);
+}
+
 .cap-tag-presets {
   display: flex;
   flex-wrap: wrap;
