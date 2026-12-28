@@ -296,7 +296,7 @@ export function initWheel(studio) {
         <div class="rot-needle" id="rot-needle"></div>
         <div class="rot-readout" id="rot-readout">${sel.angle}°</div>
       </div>
-      <div class="rot-sub">Turn the dial or tap a step below</div>
+      <div class="rot-sub">On the sheet: drag the round ↻ handle, or hold the petal with one finger and twist with another</div>
       <div class="nudge-grid">
         ${NUDGE_STEPS.map((d) => `<button type="button" class="nudge-btn" data-d="${d}">${d > 0 ? "+" + d : d}°</button>`).join("")}
       </div>
@@ -310,21 +310,29 @@ export function initWheel(studio) {
 
     const dial = wrap.querySelector("#rot-dial");
     let dialPointerId = null;
-    const applyDialPointer = (e) => {
+    let dialLast = 0;
+    let dialAngle = 0;
+    const dialPointerAngle = (e) => {
       const rect = dial.getBoundingClientRect();
-      const deg = pointerAngleDeg(rect.left + rect.width / 2, rect.top + rect.height / 2, e.clientX, e.clientY);
-      actions.setAngle(deg);
-      dial.setAttribute("aria-valuenow", String(deg));
+      return pointerAngleDeg(rect.left + rect.width / 2, rect.top + rect.height / 2, e.clientX, e.clientY);
+    };
+    // Turns by how far the finger moves, so touching the dial never makes the petal jump.
+    const turnDial = (e) => {
+      const now = dialPointerAngle(e);
+      dialAngle = nudgeAngle(dialAngle, normalizeAngle(now - dialLast));
+      dialLast = now;
+      actions.setAngle(dialAngle);
     };
 
     dial.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
       dialPointerId = e.pointerId;
       dial.setPointerCapture(e.pointerId);
-      applyDialPointer(e);
+      dialLast = dialPointerAngle(e);
+      dialAngle = store.getSelectedLayer()?.angle ?? 0;
     }, opts);
     dial.addEventListener("pointermove", (e) => {
-      if (dialPointerId === e.pointerId) applyDialPointer(e);
+      if (dialPointerId === e.pointerId) turnDial(e);
     }, opts);
     const stopDial = (e) => {
       if (dialPointerId === e.pointerId) dialPointerId = null;

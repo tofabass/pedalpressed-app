@@ -1,12 +1,12 @@
-export function computeView(width, height, sheet, zoom = 1, panX = 0, panY = 0) {
-  const pad = Math.min(48, width / 6, height / 6);
-  const pxPerMm = Math.min((width - pad) / sheet.w, (height - pad) / sheet.h) * zoom;
-  return {
-    pxPerMm,
-    x: (width - sheet.w * pxPerMm) / 2 + panX,
-    y: (height - sheet.h * pxPerMm) / 2 + panY
-  };
-}
+import { attachGestures, computeView, createViewport } from "./viewport.js";
+import { normalizeAngle } from "./schema.js";
+
+export { computeView };
+
+const HANDLE_GAP = 34;
+const HANDLE_RADIUS = 14;
+const FINGER_SLOP = 14;
+const SNAP_DEG = 3;
 
 export function mmToScreen(view, x, y) {
   return { x: view.x + x * view.pxPerMm, y: view.y + y * view.pxPerMm };
@@ -88,16 +88,86 @@ export function drawLayer(ctx, layer, outlineWidth = 0) {
   ctx.restore();
 }
 
+// Fingers are wider than stems: when a touch just misses, look around it.
+function findLayer(layers, view, point, slop) {
+  const at = screenToMm(view, point.x, point.y);
+  let layer = hitTest(layers, at.x, at.y);
+  for (let i = 0; i < 8 && slop && !layer; i++) {
+    const a = (i * Math.PI) / 4;
+    const near = screenToMm(view, point.x + Math.cos(a) * slop, point.y + Math.sin(a) * slop);
+    layer = hitTest(layers, near.x, near.y);
+  }
+  return layer;
+}
+
+// Where the round rotate handle sits. It moves to the other end when it would be off screen.
+export function handlePosition(view, layer, size) {
+  const center = mmToScreen(view, layer.xMm, layer.yMm);
+  const reach = (layer.heightMm / 2) * view.pxPerMm + HANDLE_GAP;
+  const a = radians(layer);
+  const spot = (side) => ({
+    x: center.x + Math.sin(a) * reach * side,
+    y: center.y - Math.cos(a) * reach * side,
+    side
+  });
+  const inside = (p) => p.x > HANDLE_RADIUS && p.y > HANDLE_RADIUS &&
+    p.x < size.width - HANDLE_RADIUS && p.y < size.height - HANDLE_RADIUS;
+  const top = spot(1);
+  const bottom = spot(-1);
+  return inside(top) || !inside(bottom) ? top : bottom;
+}
+
+export function snapAngle(angle) {
+  const nearest = Math.round(angle / 45) * 45 + 0; // The + 0 turns -0 into 0.
+  return Math.abs(angle - nearest) <= SNAP_DEG ? nearest : angle;
+}
+
+function drawHandle(ctx, view, layer, spot, turning) {
+  const center = mmToScreen(view, layer.xMm, layer.yMm);
+  const length = Math.hypot(spot.x - center.x, spot.y - center.y);
+  const edge = (length - HANDLE_GAP) / length;
+  ctx.strokeStyle = "#3de3b0";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(center.x + (spot.x - center.x) * edge, center.y + (spot.y - center.y) * edge);
+  ctx.lineTo(spot.x, spot.y);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(spot.x, spot.y, HANDLE_RADIUS, 0, Math.PI * 2);
+  ctx.fillStyle = turning ? "#3de3b0" : "#10151d";
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = turning ? "#071611" : "#3de3b0";
+  ctx.font = "600 17px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("\u21bb", spot.x, spot.y + 1);
+  if (!turning) return;
+  ctx.fillStyle = "#0b0d11e6";
+  ctx.beginPath();
+  ctx.roundRect(center.x - 34, center.y - 17, 68, 34, 10);
+  ctx.fill();
+  ctx.fillStyle = "#3de3b0";
+  ctx.fillText(`${layer.angle}\u00b0`, center.x, center.y + 1);
+}
+
 export function createCanvasController(canvas, store, onZoom) {
   const ctx = canvas.getContext("2d");
   const events = new AbortController();
   const options = { signal: events.signal };
-  let zoom = 1, panX = 0, panY = 0;
-  let drag, frame;
+  let frame = null;
+  let grab = null; // What the current finger, pencil or mouse is holding.
 
-  function getView() {
-    return computeView(canvas.clientWidth, canvas.clientHeight, store.getState().sheet, zoom, panX, panY);
-  }
+  const getSize = () => ({ width: canvas.clientWidth, height: canvas.clientHeight });
+  const viewport = createViewport({
+    getSize,
+    getContent: () => store.getState().sheet,
+    onChange(zoom) {
+      onZoom?.(zoom);
+      invalidate();
+    }
+  });
+  const { getView } = viewport;
 
   function render() {
     frame = null;
@@ -118,55 +188,96 @@ export function createCanvasController(canvas, store, onZoom) {
     drawSheet(ctx, state, view.pxPerMm);
     for (const layer of state.layers) drawLayer(ctx, layer);
     const selected = store.getSelectedLayer();
-    if (selected) drawLayer(ctx, selected, 1.5 / view.pxPerMm);
+    if (!selected?.visible) return;
+    drawLayer(ctx, selected, 1.5 / view.pxPerMm);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawHandle(ctx, view, selected, handlePosition(view, selected, getSize()), Boolean(grab?.turning));
   }
 
   function invalidate() {
     if (frame == null && !document.hidden) frame = requestAnimationFrame(render);
   }
 
-  function setZoom(value) {
-    zoom = Math.min(3.2, Math.max(.55, value));
-    onZoom?.(zoom);
-    invalidate();
+  const angleFrom = (layer, point) => {
+    const center = mmToScreen(getView(), layer.xMm, layer.yMm);
+    return (Math.atan2(point.y - center.y, point.x - center.x) * 180) / Math.PI;
+  };
+
+  function turnBy(degrees) {
+    grab.angle += degrees;
+    store.rotateLayer(grab.id, snapAngle(normalizeAngle(grab.angle)));
   }
 
-  canvas.addEventListener("pointerdown", event => {
-    if (drag || event.button !== 0 || document.hidden) return;
-    const view = getView();
-    const point = screenToMm(view, event.offsetX, event.offsetY);
-    const layer = hitTest(store.getState().layers, point.x, point.y);
-    canvas.setPointerCapture(event.pointerId);
-    drag = {
-      pointer: event.pointerId, id: layer?.id, scale: layer ? view.pxPerMm : 1,
-      x: event.clientX, y: event.clientY, startX: layer?.xMm ?? panX, startY: layer?.yMm ?? panY
-    };
-    store.selectLayer(layer?.id);
-  }, options);
-
-  canvas.addEventListener("pointermove", event => {
-    if (drag?.pointer !== event.pointerId) return;
-    const x = drag.startX + (event.clientX - drag.x) / drag.scale;
-    const y = drag.startY + (event.clientY - drag.y) / drag.scale;
-    if (drag.id) store.moveLayer(drag.id, x, y);
-    else {
-      panX = x;
-      panY = y;
+  let selectedBefore = null;
+  const tool = {
+    start(point, event) {
+      selectedBefore = store.getState().selectedId;
+      const view = getView();
+      const touch = event.pointerType === "touch";
+      const selected = store.getSelectedLayer();
+      if (selected?.visible) {
+        const spot = handlePosition(view, selected, getSize());
+        if (Math.hypot(point.x - spot.x, point.y - spot.y) <= HANDLE_RADIUS + (touch ? 14 : 4)) {
+          grab = { id: selected.id, turning: true, angle: selected.angle, last: angleFrom(selected, point), before: { ...selected } };
+          invalidate();
+          return;
+        }
+      }
+      const layer = findLayer(store.getState().layers, view, point, touch ? FINGER_SLOP : 0);
+      grab = { id: layer?.id, angle: layer?.angle, last: point, before: layer && { ...layer }, x: layer?.xMm, y: layer?.yMm };
+      // With touch, wait: this may be the first finger of a pinch.
+      if (layer && !touch) store.selectLayer(layer.id);
+    },
+    move(point) {
+      if (!grab) return;
+      if (grab.turning) {
+        const layer = store.getSelectedLayer();
+        if (!layer) return;
+        const now = angleFrom(layer, point);
+        turnBy(((now - grab.last + 540) % 360) - 180);
+        grab.last = now;
+        return;
+      }
+      if (grab.id) {
+        const { pxPerMm } = getView();
+        store.selectLayer(grab.id);
+        grab.x += (point.x - grab.last.x) / pxPerMm;
+        grab.y += (point.y - grab.last.y) / pxPerMm;
+        store.moveLayer(grab.id, grab.x, grab.y);
+      } else {
+        viewport.moveAnchor(grab.last, point);
+      }
+      grab.last = point;
+    },
+    end(_, { tapped }) {
+      if (tapped && !grab?.turning) store.selectLayer(grab?.id);
+      grab = null;
       invalidate();
+    },
+    cancel() {
+      if (grab?.id && grab.before) {
+        const { id, xMm, yMm, angle } = grab.before;
+        const now = store.getState().layers.find((l) => l.id === id);
+        if (now && (now.xMm !== xMm || now.yMm !== yMm)) store.moveLayer(id, xMm, yMm);
+        if (now && now.angle !== angle) store.rotateLayer(id, angle);
+        store.selectLayer(selectedBefore);
+      }
+      grab = null;
+      invalidate();
+    },
+    canTwist: () => Boolean(grab?.id) && !grab.turning,
+    twist(degrees) {
+      grab.turning = true;
+      store.selectLayer(grab.id);
+      turnBy(degrees);
     }
-  }, options);
-
-  canvas.addEventListener("lostpointercapture", event => {
-    if (drag?.pointer === event.pointerId) drag = null;
-  }, options);
-  canvas.addEventListener("wheel", event => {
-    event.preventDefault();
-    if (!drag) setZoom(zoom * Math.exp(-event.deltaY * .001));
-  }, { ...options, passive: false });
+  };
+  const gestures = attachGestures(canvas, viewport, tool, events.signal);
 
   function pause() {
     cancelAnimationFrame(frame);
-    frame = drag = null;
+    frame = null;
+    gestures.reset();
   }
   document.addEventListener("visibilitychange", () => document.hidden ? pause() : invalidate(), options);
   const observer = new ResizeObserver(invalidate);
@@ -174,12 +285,10 @@ export function createCanvasController(canvas, store, onZoom) {
   const unsubscribe = store.subscribe(invalidate);
   invalidate();
   return {
-    getView, invalidate,
-    zoomBy(factor) { setZoom(zoom * factor); },
-    fit() {
-      panX = panY = 0;
-      setZoom(1);
-    },
+    getView,
+    invalidate,
+    zoomBy: viewport.zoomBy,
+    fit: viewport.fit,
     destroy() {
       pause();
       observer.disconnect();

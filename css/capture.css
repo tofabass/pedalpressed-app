@@ -251,6 +251,41 @@
   width: 100%;
 }
 
+.cap-slider-row span + span {
+  text-align: right;
+}
+
+.cap-tune,
+.cap-brush {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cap-tools {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.cap-tools .cap-chip {
+  padding-inline: 4px;
+}
+
+.capture-stage::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: var(--live);
+  opacity: 0;
+  transition: opacity 200ms 150ms;
+}
+
+.is-working .capture-stage::after {
+  opacity: 0.8;
+}
+
 .cap-bg-row {
   gap: 6px;
 }

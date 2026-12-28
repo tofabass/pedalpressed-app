@@ -1,6 +1,7 @@
 import { createStore } from "./store.js";
 import { createSeedData, drawThumb } from "./botanicals.js";
 import { createCanvasController } from "./canvas.js";
+import { guardPageZoom } from "./viewport.js";
 import { initWheel } from "./wheel.js";
 import { initCapture } from "./capture.js";
 import { initTrayGuide } from "./tray-guide.js";
@@ -13,6 +14,7 @@ const controller = createCanvasController(byId("scene-canvas"), store, zoom => {
 });
 const events = new AbortController();
 const options = { signal: events.signal };
+guardPageZoom(events.signal);
 
 function update(state, change) {
   if (document.hidden || change === "layer:move") return;

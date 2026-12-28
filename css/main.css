@@ -9,7 +9,9 @@
   --radius: 18px;
   --ease: cubic-bezier(.22,1,.36,1);
 }
-* { box-sizing: border-box }
+/* Panels may scroll, but only a canvas may zoom: this stops pinch and double-tap page zoom. */
+* { box-sizing: border-box; touch-action: pan-x pan-y }
+html { overscroll-behavior: none; -webkit-text-size-adjust: 100% }
 [hidden] { display: none !important }
 body {
   margin: 0;
@@ -22,8 +24,13 @@ body {
   color: var(--ink);
   font: 14px/1.35 system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
+  -webkit-user-select: none;
   user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
 }
+input { -webkit-user-select: text; user-select: text }
 .glass {
   background: var(--glass);
   backdrop-filter: blur(22px) saturate(130%);
