@@ -92,8 +92,9 @@ export function buildCaptureMarkup() {
           <div class="cap-row">
             <label class="cap-pill cap-btn-accent">
               Take / Choose Photo
-              <input type="file" id="photo-input" accept="image/*" capture="environment" hidden>
+              <input type="file" id="photo-input" accept="image/*" hidden>
             </label>
+            <button type="button" class="cap-pill" id="btn-save-photo">Save Photo</button>
           </div>
           <div class="cap-demo-strip" id="demo-photo-strip">
             <button type="button" class="cap-chip is-active" data-demo="poppy">Demo: Poppy + Ruler</button>
@@ -148,7 +149,10 @@ export function buildCaptureMarkup() {
               <input type="checkbox" id="bg-gaps" checked>
               <span>Clear gaps between petals and stems</span>
             </label>
-            <button type="button" class="cap-pill" id="btn-reset-tune">Reset Fine-Tuning</button>
+            <div class="cap-row">
+              <button type="button" class="cap-pill" id="btn-reset-tune">Reset Fine-Tuning</button>
+              <button type="button" class="cap-pill" id="btn-save-cutout">Save Cutout</button>
+            </div>
           </div>
         </div>
 

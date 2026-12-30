@@ -6,16 +6,17 @@
 // 3. Let "flower" and "paper" grow from the obvious pixels into the doubtful ones. Crossing
 //    a sharp edge is expensive and a soft shadow ramp is cheap, so they meet at the petal.
 //    Unlike graph cuts (GrabCut), this has no bias toward trimming thin stems.
-// 4. Soften the outline and take the paper's color out of it (cutout-matte.js).
+// 4. Clear the gaps between petals, the ruler and any dust, then apply the brushes.
+// 5. Soften the outline and take the paper's color out of it (cutout-matte.js).
 
 import { modelPaper, paperRow } from "./cutout-paper.js";
 import { matteEdges, shiftEdge } from "./cutout-matte.js";
+import { applyStrokes } from "./cutout-brush.js";
+import { connectedRegions, largestArea } from "./cutout-regions.js";
+import { removeRuler } from "./cutout-ruler.js";
 
 export const DEFAULT_STRENGTH = 50;
 export const DEFAULT_SHADOWS = 50;
-
-// Brush map values. Areas marked EDGE are decided again around the brushed middle.
-export const BRUSH = Object.freeze({ NONE: 0, KEEP: 1, ERASE: 2, EDGE: 3 });
 
 const UNKNOWN = 0;
 const PAPER = 1;
@@ -135,7 +136,7 @@ export function analyzePhoto(rgba, width, height, { background = "auto" } = {}) 
     const warmth = isDark ? 1 : Math.max(0.35, Math.min(1, 0.35 - blue[p] * 25));
     line[p] = Math.max(0, Math.min((filled[p] - shadeRaw[p]) / lineUnit, sharp[p] / 0.045)) * warmth;
   }
-  const photo = { rgba, width, height, paper, shade, warm, blue, tint, line, slope, cast: null };
+  const photo = { rgba, width, height, paper, shade, warm, blue, tint, line, slope, cast: null, auto: null };
   // Found once at default settings, so moving a slider can never turn a stem into a shadow.
   if (!isDark) photo.cast = findCastShadows(photo);
   return photo;
@@ -204,7 +205,7 @@ function findCastShadows(photo) {
   return doubtful;
 }
 
-function seedLabels(photo, { ease, shadowLimit, clearGaps, brush }) {
+function seedLabels(photo, { ease, shadowLimit, clearGaps }) {
   const { width, height, shade, tint, line, cast } = photo;
   const total = width * height;
   const label = new Uint8Array(total);
@@ -223,13 +224,6 @@ function seedLabels(photo, { ease, shadowLimit, clearGaps, brush }) {
     for (const p of region.pixels) label[p] = UNKNOWN;
   }
 
-  if (brush) {
-    for (let p = 0; p < total; p++) {
-      if (brush[p] === BRUSH.KEEP) label[p] = FLOWER;
-      else if (brush[p] === BRUSH.ERASE) label[p] = PAPER;
-      else if (brush[p] === BRUSH.EDGE) label[p] = UNKNOWN;
-    }
-  }
   return label;
 }
 
@@ -333,33 +327,37 @@ function growLabels(photo, label, { ease, shadowLimit, shadowEase }) {
   return label.map((v) => (v === PAPER ? 0 : 1));
 }
 
-function connectedRegions(mask, width) {
-  const todo = mask.slice();
-  const total = mask.length;
-  const queue = new Int32Array(total);
-  const regions = [];
-  for (let start = 0; start < total; start++) {
-    if (!todo[start]) continue;
-    let tail = 0;
-    let borderPixels = 0;
-    const add = (p) => {
-      if (!todo[p]) return;
-      todo[p] = 0;
-      queue[tail++] = p;
-    };
-    add(start);
-    for (let head = 0; head < tail; head++) {
-      const p = queue[head];
-      const x = p % width;
-      if (x === 0 || x === width - 1 || p < width || p + width >= total) borderPixels++;
-      if (x > 0) add(p - 1);
-      if (x < width - 1) add(p + 1);
-      if (p >= width) add(p - width);
-      if (p + width < total) add(p + width);
+// Finds paper showing through between petals, including paper in deep shade. Judged by its
+// surroundings: no color of its own, but clearly colored flower within a few pixels all round.
+// A glossy highlight fades in slowly, so it does not count.
+function clearShadedGaps(isFlower, photo, shadowLimit) {
+  const { width, height, tint, line, shade, paper } = photo;
+  if (paper.isDark) return;
+  const nearby = extreme(tint, width, height, 3, 1);
+  // In a hairline gap the colors either side blur together, so compare with those instead.
+  const paleLimit = (p) => Math.max(0.7, Math.min(1.2, nearby[p] * 0.12));
+  const pale = isFlower.map((v, p) => (v && tint[p] < paleLimit(p) && -shade[p] < shadowLimit ? 1 : 0));
+  for (const { pixels, touchesBorder } of connectedRegions(pale, width)) {
+    if (pixels.length < MIN_GAP_PX || touchesBorder) continue;
+    let color = 0;
+    let dark = 0;
+    let thin = 0;
+    let rim = 0;
+    let vivid = 0;
+    for (const p of pixels) {
+      color += tint[p] / paleLimit(p);
+      dark -= shade[p];
+      thin += line[p] > 1.2 ? 1 : 0;
+      // Pieces already open to the background do not need color on that side.
+      if ([p - 1, p + 1, p - width, p + width].every((n) => pale[n] || !isFlower[n])) continue;
+      rim++;
+      if (nearby[p] >= 1.8) vivid++;
     }
-    regions.push({ pixels: queue.slice(0, tail), touchesBorder: borderPixels > 0, borderPixels });
+    const n = pixels.length;
+    if (color / n < 0.62 && dark / n < 0.6 && thin < n * 0.4 && rim > 0 && vivid > rim * 0.75) {
+      for (const p of pixels) isFlower[p] = 0;
+    }
   }
-  return regions;
 }
 
 function findRulerCut(p1, p2, height) {
@@ -369,42 +367,52 @@ function findRulerCut(p1, p2, height) {
   return Math.max(Math.floor(height * 0.62), Math.floor(minPinY * height - 18));
 }
 
-// Drops dust, the ruler, and table edges. Nothing the user brushed "keep" is ever dropped.
-function dropClutter(isFlower, { width, height }, { p1, p2, brush }) {
-  const rulerCutY = findRulerCut(p1, p2, height);
-  const regions = connectedRegions(isFlower, width);
-  const owner = new Int32Array(isFlower.length).fill(-1);
-  regions.forEach((region, i) => {
-    region.kept = brush ? region.pixels.some((p) => brush[p] === BRUSH.KEEP) : false;
-    for (const p of region.pixels) owner[p] = i;
-  });
-  if (p1 && p2) {
-    const steps = Math.ceil(Math.hypot((p2.x - p1.x) * width, (p2.y - p1.y) * height));
-    for (let s = 0; s <= steps; s++) {
-      const x = Math.round((p1.x + ((p2.x - p1.x) * s) / steps) * (width - 1));
-      const y = Math.round((p1.y + ((p2.y - p1.y) * s) / steps) * (height - 1));
-      const region = regions[owner[y * width + x]];
-      if (region) region.onRuler = true;
-    }
+// The deep end of a hand or phone shadow: runs off the photo, has no color and no real edge.
+function isDeepShade({ pixels, touchesBorder }, { width, tint, slope }, isFlower) {
+  if (!touchesBorder) return false;
+  let color = 0;
+  let rim = 0;
+  let steep = 0;
+  for (const p of pixels) {
+    color += tint[p];
+    const x = p % width;
+    const open = (x > 0 && !isFlower[p - 1]) || (x < width - 1 && !isFlower[p + 1]) ||
+      isFlower[p - width] === 0 || isFlower[p + width] === 0;
+    if (!open) continue;
+    rim++;
+    steep += slope[p];
   }
-  const area = (list) => list.reduce((max, r) => Math.max(max, r.pixels.length), 0);
-  const inner = regions.filter((r) => r.borderPixels < (width + height) * 0.3);
-  const hasInner = area(inner) > isFlower.length * 0.002;
-  const largest = area(hasInner ? inner : regions);
-  const minSize = Math.max(36, largest * 0.002);
+  return color / pixels.length < 1 && steep < rim * 0.03;
+}
 
+// Drops dust, table edges, deep shade and anything below a ruler lying along the bottom.
+function dropClutter(isFlower, photo, rulerCutY) {
+  const { width, height } = photo;
+  const regions = connectedRegions(isFlower, width);
+  const isEdge = (r) => r.borderPixels >= (width + height) * 0.3 || isDeepShade(r, photo, isFlower);
+  for (const region of regions) region.isEdge = isEdge(region);
+  const inner = regions.filter((r) => !r.isEdge);
+  const hasInner = largestArea(inner) > isFlower.length * 0.002;
+  const minSize = Math.max(36, largestArea(hasInner ? inner : regions) * 0.002);
   for (const region of regions) {
-    if (region.kept) continue;
-    const { pixels } = region;
-    const top = pixels[0]; // Regions are found top row first.
-    const drop = pixels.length < minSize || top >= rulerCutY * width ||
-      (hasInner && region.borderPixels >= (width + height) * 0.3);
-    for (const p of pixels) {
-      // A stem may hang past the ruler line; only cut there if it runs into the ruler.
-      if (drop || (region.onRuler && p >= rulerCutY * width)) isFlower[p] = 0;
-    }
+    const top = region.pixels[0]; // Regions are found top row first.
+    if (region.pixels.length >= minSize && top < rulerCutY * width && !(hasInner && region.isEdge)) continue;
+    for (const p of region.pixels) isFlower[p] = 0;
   }
-  return rulerCutY;
+  return minSize;
+}
+
+// The automatic part. Kept until a setting changes, so brush strokes are quick.
+function findFlower(photo, settings, rulerCutY) {
+  const { strokes, edge, pad, ...rest } = settings;
+  const key = JSON.stringify(rest);
+  if (photo.auto?.key !== key) {
+    const mask = growLabels(photo, seedLabels(photo, settings), settings);
+    if (settings.clearGaps) clearShadedGaps(mask, photo, settings.shadowLimit);
+    removeRuler(mask, photo, settings);
+    photo.auto = { key, mask, minSize: dropClutter(mask, photo, rulerCutY) };
+  }
+  return { mask: photo.auto.mask.slice(), minSize: photo.auto.minSize };
 }
 
 function findBounds(data, width, height, pad) {
@@ -432,6 +440,22 @@ function findBounds(data, width, height, pad) {
   };
 }
 
+// Softening an edge next to a brush stroke can nudge its neighbors the wrong way. Near
+// erased pixels nothing may get more solid, and near restored ones nothing may fade.
+function holdBrushDirection(data, mask, { auto, width, height }, matte) {
+  const erased = Float32Array.from(mask, (v, p) => (auto.mask[p] && !v ? 1 : 0));
+  const added = Float32Array.from(mask, (v, p) => (!auto.mask[p] && v ? 1 : 0));
+  const nearErased = extreme(erased, width, height, 9, 1);
+  const nearAdded = extreme(added, width, height, 9, 1);
+  const before = matte(auto.mask);
+  for (let p = 0; p < mask.length; p++) {
+    if (nearErased[p] === nearAdded[p]) continue;
+    const i = p * 4;
+    const wrongWay = nearErased[p] ? data[i + 3] > before[i + 3] : data[i + 3] < before[i + 3];
+    if (wrongWay) data.set(before.subarray(i, i + 4), i);
+  }
+}
+
 // strength and shadows run 0-100. edge is -3 (tighter) to 3 (fuller), in pixels.
 export function solveCutout(photo, options = {}) {
   const number = (value, fallback) => (Number.isFinite(value) ? value : fallback);
@@ -443,41 +467,16 @@ export function solveCutout(photo, options = {}) {
   const shadowEase = 2 ** ((shadows - 0.5) * 8);
   const settings = { ...options, ease, shadowLimit, shadowEase };
 
-  const grown = growLabels(photo, seedLabels(photo, settings), settings);
-  const rulerCutY = dropClutter(grown, photo, settings);
-  const isFlower = shiftEdge(grown, photo.width, Math.round(number(options.edge, 0)));
-  const data = matteEdges(photo, isFlower);
+  const rulerCutY = findRulerCut(options.p1, options.p2, photo.height);
+  const { mask, minSize } = findFlower(photo, settings, rulerCutY);
+  applyStrokes(photo, mask, options.strokes || [], minSize);
+  const matte = (flower) => matteEdges(photo, shiftEdge(flower, photo.width, Math.round(number(options.edge, 0))));
+  const data = matte(mask);
+  if (options.strokes?.length) holdBrushDirection(data, mask, photo, matte);
   const bounds = findBounds(data, photo.width, photo.height, pad);
   return { data, bounds, empty: !bounds, rulerCutY, bgColor: photo.paper.color };
 }
 
 export function removeBackgroundPixels(rgba, width, height, options = {}) {
   return solveCutout(analyzePhoto(rgba, width, height, options), options);
-}
-
-// Adds one brush dab to the map. With smart on, only the part of the middle that looks
-// like the spot under the brush is fixed; the rest is left for the edge finder.
-export function brushDab(photo, brush, cx, cy, radius, mode, smart = true) {
-  const { width, height, shade, warm, blue } = photo;
-  const x0 = Math.max(0, Math.floor(cx - radius));
-  const x1 = Math.min(width - 1, Math.ceil(cx + radius));
-  const y0 = Math.max(0, Math.floor(cy - radius));
-  const y1 = Math.min(height - 1, Math.ceil(cy + radius));
-  const mid = Math.min(height - 1, Math.max(0, Math.round(cy))) * width +
-    Math.min(width - 1, Math.max(0, Math.round(cx)));
-  const core2 = Math.max(1.5, radius * 0.5) ** 2;
-  for (let y = y0; y <= y1; y++) {
-    for (let x = x0; x <= x1; x++) {
-      const d2 = (x - cx) ** 2 + (y - cy) ** 2;
-      if (d2 > radius * radius) continue;
-      const p = y * width + x;
-      if (!smart) {
-        brush[p] = mode;
-        continue;
-      }
-      const alike = Math.abs(shade[p] - shade[mid]) + 1.5 * Math.hypot(warm[p] - warm[mid], blue[p] - blue[mid]) < 0.14;
-      if (d2 <= core2 && alike) brush[p] = mode;
-      else if (brush[p] !== mode) brush[p] = BRUSH.EDGE;
-    }
-  }
 }

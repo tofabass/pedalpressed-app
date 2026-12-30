@@ -1,8 +1,10 @@
-import { BRUSH, DEFAULT_SHADOWS, DEFAULT_STRENGTH } from "./cutout.js";
+import { BRUSH } from "./cutout-brush.js";
+import { DEFAULT_SHADOWS, DEFAULT_STRENGTH } from "./cutout.js";
 import { createCutoutClient } from "./cutout-client.js";
 import {
   DEFAULT_BRUSH, DEFAULT_RULER_MM, MAX_RULER_MM, MIN_RULER_MM, RULER_HINT, buildCaptureMarkup, renderDemoScene
 } from "./capture-markup.js";
+import { savePicture } from "./save-picture.js";
 import { attachGestures, createViewport } from "./viewport.js";
 import { roundMm } from "./schema.js";
 
@@ -214,7 +216,7 @@ export function initCapture(studio) {
     if (capture.pickingBg) return "Tap the background in the photo to choose the color to remove.";
     if (!capture.cutout) return RULER_HINT;
     if (capture.tool === "keep") return "Paint over a faded part to bring it back. Two fingers zoom.";
-    if (capture.tool === "erase") return "Paint over leftover background to erase it. Two fingers zoom.";
+    if (capture.tool === "erase") return "Tap a leftover piece to remove it, or paint over it. Two fingers zoom.";
     return "Cutout ready. Pinch to check the edges, then use Bring Back or Erase to touch up.";
   }
 
@@ -319,7 +321,8 @@ export function initCapture(studio) {
       ...capture.tuning,
       // Untouched brackets say nothing about where the ruler is, so do not trim there.
       p1: capture.rulerPlaced ? capture.p1 : null,
-      p2: capture.rulerPlaced ? capture.p2 : null
+      p2: capture.rulerPlaced ? capture.p2 : null,
+      pxPerMm: capture.rulerPlaced ? capture.pxPerMm : null
     }, capture.strokes);
     if (!result || capture.sourceCanvas !== src) return null;
     root.classList.remove("is-working");
@@ -526,6 +529,16 @@ export function initCapture(studio) {
     updateCutout();
   }, options);
 
+  const speciesName = () => speciesInput.value.trim() || "Pressed Flower";
+  q("#btn-save-photo").addEventListener("click", () => {
+    if (capture.sourceCanvas) savePicture(capture.sourceCanvas, `${speciesName()} photo`, { isPhoto: true, toast: studio.toast });
+  }, options);
+  q("#btn-save-cutout").addEventListener("click", () => {
+    if (!capture.cutout) return;
+    const { canvas, bounds } = capture.cutout;
+    savePicture(cropCanvas(canvas, bounds, MAX_PHOTO_SIDE), `${speciesName()} cutout`, { toast: studio.toast });
+  }, options);
+
   q("#btn-reset-tune").addEventListener("click", () => {
     capture.tuning = defaultTuning();
     capture.strokes = [];
@@ -588,7 +601,7 @@ export function initCapture(studio) {
   }, options);
 
   function commitCutout() {
-    const species = speciesInput.value.trim() || "Pressed Flower";
+    const species = speciesName();
     const wMm = Math.max(MIN_COMMIT_MM, Math.min(MAX_COMMIT_MM, roundMm(capture.measuredW)));
     const hMm = Math.max(MIN_COMMIT_MM, Math.min(MAX_COMMIT_MM, roundMm(capture.measuredH)));
     const canvas = cropCanvas(capture.cutout.canvas, capture.cutout.bounds, MAX_SAVED_SIDE);

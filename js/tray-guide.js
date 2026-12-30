@@ -1,5 +1,6 @@
 import { drawThumb } from "./botanicals.js";
 import { computeView, drawSheet, drawLayer } from "./canvas.js";
+import { savePicture } from "./save-picture.js";
 
 export function filterSpecimensBySpecies(specimens, species = "All") {
   if (!Array.isArray(specimens)) return [];
@@ -355,7 +356,13 @@ export function initTrayGuide(studio) {
         toast?.("Removed specimen from tray");
       });
 
-      actions.append(placeBtn, removeBtn);
+      const saveBtn = makeEl("button", "pill-btn", "Save");
+      saveBtn.type = "button";
+      saveBtn.addEventListener("click", () => {
+        if (spec.canvas) savePicture(spec.canvas, spec.name, { toast });
+      });
+
+      actions.append(placeBtn, saveBtn, removeBtn);
       card.append(preview, title, meta, actions);
       tray.gridEl.append(card);
     }
